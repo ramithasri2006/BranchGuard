@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   LayoutDashboard,
   GitBranch,
@@ -20,34 +20,27 @@ import {
 } from "lucide-react";
 import "./index.css";
 
-const repositories = [
-  {
-    name: "branchguard-frontend",
-    branch: "main",
-    language: "TypeScript",
-    rules: "Protected",
-    status: "Active",
-  },
-  {
-    name: "branchguard-backend",
-    branch: "main",
-    language: "Python",
-    rules: "Protected",
-    status: "Active",
-  },
-  {
-    name: "portfolio-website",
-    branch: "develop",
-    language: "JavaScript",
-    rules: "Not protected",
-    status: "Warning",
-  },
-];
+const API_URL = "http://localhost:8000";
+
+type Repository = {
+  id: number;
+  name: string;
+  full_name: string;
+  private: boolean;
+  description: string | null;
+  html_url: string;
+  default_branch: string;
+  protected: boolean | null;
+};
 
 function App() {
   const [activePage, setActivePage] = useState("Overview");
   const [search, setSearch] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const [repositories, setRepositories] = useState<Repository[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   const navigation = [
     { name: "Overview", icon: LayoutDashboard },
@@ -57,9 +50,88 @@ function App() {
     { name: "Settings", icon: Settings },
   ];
 
+  async function fetchRepositories() {
+    setLoading(true);
+    setError("");
+
+    try {
+      const response = await fetch(`${API_URL}/api/github/repos`);
+
+      if (!response.ok) {
+        throw new Error("Unable to fetch GitHub repositories.");
+      }
+
+      const repoData = await response.json();
+
+      const updatedRepositories: Repository[] = await Promise.all(
+        repoData.map(async (repo: Omit<Repository, "protected">) => {
+          try {
+            const [owner, repoName] = repo.full_name.split("/");
+
+            const branchResponse = await fetch(
+              `${API_URL}/api/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}/branches`
+            );
+
+            if (!branchResponse.ok) {
+              throw new Error("Unable to fetch branches.");
+            }
+
+            const branches = await branchResponse.json();
+
+            const defaultBranch = branches.find(
+              (branch: { name: string; protected: boolean }) =>
+                branch.name === repo.default_branch
+            );
+
+            return {
+              ...repo,
+              protected: defaultBranch
+                ? defaultBranch.protected
+                : null,
+            };
+          } catch {
+            return {
+              ...repo,
+              protected: null,
+            };
+          }
+        })
+      );
+
+      setRepositories(updatedRepositories);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong while connecting to GitHub."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    fetchRepositories();
+  }, []);
+
   const filteredRepositories = repositories.filter((repo) =>
     repo.name.toLowerCase().includes(search.toLowerCase())
   );
+
+  const protectedCount = repositories.filter(
+    (repo) => repo.protected === true
+  ).length;
+
+  const unprotectedCount = repositories.filter(
+    (repo) => repo.protected === false
+  ).length;
+
+  const checkedCount = protectedCount + unprotectedCount;
+
+  const protectionPercentage =
+    checkedCount > 0
+      ? Math.round((protectedCount / checkedCount) * 100)
+      : 0;
 
   return (
     <div className="app-shell">
@@ -68,9 +140,11 @@ function App() {
           <div className="brand-icon">
             <GitBranch size={22} />
           </div>
+
           <span>
             Branch<span className="brand-light">Guard</span>
           </span>
+
           <button
             className="mobile-close"
             onClick={() => setMobileOpen(false)}
@@ -149,7 +223,8 @@ function App() {
 
           <div className="top-actions">
             <div className="connection">
-              <span /> GitHub connected soon
+              <span />
+              {loading ? "Connecting..." : error ? "Connection issue" : "GitHub connected"}
             </div>
 
             <button className="icon-button" aria-label="Notifications">
@@ -180,14 +255,28 @@ function App() {
 
             <button
               className="primary-button"
-              onClick={() => setActivePage("Repositories")}
+              onClick={fetchRepositories}
+              disabled={loading}
             >
-              <Plus size={18} /> Add repository
+              <Plus size={18} />
+              {loading ? "Loading..." : "Refresh repositories"}
             </button>
           </div>
 
-          {activePage === "Overview" ||
-          activePage === "Repositories" ? (
+          {error && (
+            <section className="content-card">
+              <p className="warning-text">{error}</p>
+              <button
+                className="primary-button"
+                onClick={fetchRepositories}
+              >
+                Try again
+              </button>
+            </section>
+          )}
+
+          {(activePage === "Overview" ||
+            activePage === "Repositories") && (
             <>
               <section className="stats-grid">
                 <div className="stat-card">
@@ -195,8 +284,8 @@ function App() {
                     <span>Total repositories</span>
                     <GitBranch size={19} />
                   </div>
-                  <h2>03</h2>
-                  <p>Across your workspace</p>
+                  <h2>{loading ? "—" : repositories.length}</h2>
+                  <p>From your GitHub account</p>
                 </div>
 
                 <div className="stat-card">
@@ -204,7 +293,7 @@ function App() {
                     <span>Protected branches</span>
                     <ShieldCheck size={19} />
                   </div>
-                  <h2>02</h2>
+                  <h2>{loading ? "—" : protectedCount}</h2>
                   <p className="positive">
                     <CheckCircle2 size={14} /> Protection enabled
                   </p>
@@ -215,7 +304,7 @@ function App() {
                     <span>Unprotected branches</span>
                     <AlertTriangle size={19} />
                   </div>
-                  <h2>01</h2>
+                  <h2>{loading ? "—" : unprotectedCount}</h2>
                   <p className="warning-text">Needs your attention</p>
                 </div>
 
@@ -224,8 +313,8 @@ function App() {
                     <span>Active rules</span>
                     <Lock size={19} />
                   </div>
-                  <h2>08</h2>
-                  <p>Across protected branches</p>
+                  <h2>—</h2>
+                  <p>Rule details coming next</p>
                 </div>
               </section>
 
@@ -233,7 +322,7 @@ function App() {
                 <div className="section-heading">
                   <div>
                     <h3>Repositories</h3>
-                    <p>Manage your connected GitHub repositories.</p>
+                    <p>Live data from your connected GitHub account.</p>
                   </div>
 
                   <button
@@ -260,7 +349,7 @@ function App() {
                       <tr>
                         <th>REPOSITORY</th>
                         <th>DEFAULT BRANCH</th>
-                        <th>LANGUAGE</th>
+                        <th>VISIBILITY</th>
                         <th>PROTECTION</th>
                         <th>STATUS</th>
                       </tr>
@@ -268,7 +357,7 @@ function App() {
 
                     <tbody>
                       {filteredRepositories.map((repo) => (
-                        <tr key={repo.name}>
+                        <tr key={repo.id}>
                           <td>
                             <div className="repo-name">
                               <div className="repo-icon">
@@ -281,32 +370,41 @@ function App() {
                           <td>
                             <span className="branch-tag">
                               <GitBranch size={13} />
-                              {repo.branch}
+                              {repo.default_branch}
                             </span>
                           </td>
 
-                          <td>{repo.language}</td>
+                          <td>{repo.private ? "Private" : "Public"}</td>
 
                           <td>
                             <span
                               className={`protection ${
-                                repo.rules === "Protected"
+                                repo.protected === true
                                   ? "protected"
-                                  : "unprotected"
+                                  : repo.protected === false
+                                  ? "unprotected"
+                                  : ""
                               }`}
                             >
-                              {repo.rules === "Protected" ? (
+                              {repo.protected === true ? (
                                 <ShieldCheck size={14} />
                               ) : (
                                 <AlertTriangle size={14} />
                               )}
-                              {repo.rules}
+
+                              {repo.protected === true
+                                ? "Protected"
+                                : repo.protected === false
+                                ? "Not protected"
+                                : "Unknown"}
                             </span>
                           </td>
 
                           <td>
                             <span className="status-dot">
-                              {repo.status}
+                              {repo.protected === null
+                                ? "Check failed"
+                                : "Connected"}
                             </span>
                           </td>
                         </tr>
@@ -314,11 +412,13 @@ function App() {
                     </tbody>
                   </table>
 
-                  {filteredRepositories.length === 0 && (
-                    <p className="empty-state">
-                      No matching repositories found.
-                    </p>
-                  )}
+                  {!loading &&
+                    !error &&
+                    filteredRepositories.length === 0 && (
+                      <p className="empty-state">
+                        No matching repositories found.
+                      </p>
+                    )}
                 </div>
               </section>
 
@@ -334,17 +434,21 @@ function App() {
 
                   <div className="protection-progress">
                     <div>
-                      <strong>67%</strong>
-                      <span>of repositories protected</span>
+                      <strong>{protectionPercentage}%</strong>
+                      <span>of checked default branches protected</span>
                     </div>
 
                     <div className="progress-track">
-                      <div />
+                      <div
+                        style={{
+                          width: `${protectionPercentage}%`,
+                        }}
+                      />
                     </div>
 
                     <p>
-                      2 out of 3 repositories currently have protection
-                      enabled.
+                      {protectedCount} protected out of {checkedCount} checked
+                      default branches.
                     </p>
                   </div>
                 </div>
@@ -391,37 +495,38 @@ function App() {
                 </div>
               </section>
             </>
-          ) : (
-            <section className="content-card placeholder-page">
-              <div className="placeholder-icon">
-                {activePage === "Branch Rules" ? (
-                  <ShieldCheck size={30} />
-                ) : activePage === "Activity" ? (
-                  <Activity size={30} />
-                ) : activePage === "Settings" ? (
-                  <Settings size={30} />
-                ) : (
-                  <GitBranch size={30} />
-                )}
-              </div>
-
-              <h3>{activePage}</h3>
-
-              <p>
-                This section will be connected to the BranchGuard
-                backend in our next development steps.
-              </p>
-
-              {activePage === "Branch Rules" && (
-                <button
-                  className="primary-button"
-                  onClick={() => setActivePage("Repositories")}
-                >
-                  <Plus size={17} /> Select a repository
-                </button>
-              )}
-            </section>
           )}
+
+          {activePage !== "Overview" &&
+            activePage !== "Repositories" && (
+              <section className="content-card placeholder-page">
+                <div className="placeholder-icon">
+                  {activePage === "Branch Rules" ? (
+                    <ShieldCheck size={30} />
+                  ) : activePage === "Activity" ? (
+                    <Activity size={30} />
+                  ) : (
+                    <Settings size={30} />
+                  )}
+                </div>
+
+                <h3>{activePage}</h3>
+
+                <p>
+                  This section will be connected to the BranchGuard
+                  backend in our next development steps.
+                </p>
+
+                {activePage === "Branch Rules" && (
+                  <button
+                    className="primary-button"
+                    onClick={() => setActivePage("Repositories")}
+                  >
+                    <Plus size={17} /> Select a repository
+                  </button>
+                )}
+              </section>
+            )}
 
           <footer>
             BranchGuard <span>·</span> Secure your workflow, one branch at
