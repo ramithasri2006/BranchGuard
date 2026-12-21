@@ -384,3 +384,202 @@ footer span { margin: 0 6px; }
   .bottom-grid { grid-template-columns: 1fr; gap: 0; }
   .content-card { padding: 16px; }
 }
+
+/* BRANCH RULES PAGE */
+
+.rules-page {
+  padding: 25px;
+}
+
+.rules-page .section-heading h3 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.selector-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  margin-top: 28px;
+}
+
+.selector-field {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.selector-field label {
+  color: #8993a8;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.selector-field select,
+.number-select {
+  background: #1b2232;
+  color: #e8eaf2;
+  border: 1px solid #343c50;
+  border-radius: 8px;
+  padding: 11px;
+  outline: none;
+  font-size: 12px;
+  width: 100%;
+}
+
+.rules-section {
+  border-top: 1px solid #2a3040;
+  margin-top: 28px;
+  padding-top: 23px;
+}
+
+.rules-section h3 {
+  font-size: 14px;
+  margin: 0 0 6px;
+}
+
+.rules-section > p {
+  font-size: 11px;
+  color: #8993a8;
+  margin: 0 0 12px;
+}
+
+.rule-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+  padding: 17px 0;
+  border-bottom: 1px solid #252b38;
+}
+
+.rule-description strong {
+  display: block;
+  font-size: 12px;
+  color: #e8eaf2;
+}
+
+.rule-description p {
+  font-size: 10px;
+  color: #8993a8;
+  margin: 5px 0 0;
+}
+
+.number-select {
+  width: 85px;
+}
+
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 42px;
+  height: 23px;
+  flex-shrink: 0;
+}
+
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.slider {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  background: #3a4152;
+  border-radius: 30px;
+  transition: .2s;
+}
+
+.slider::before {
+  content: "";
+  position: absolute;
+  height: 17px;
+  width: 17px;
+  left: 3px;
+  bottom: 3px;
+  background: white;
+  border-radius: 50%;
+  transition: .2s;
+}
+
+.switch input:checked + .slider {
+  background: #7865e9;
+}
+
+.switch input:checked + .slider::before {
+  transform: translateX(19px);
+}
+
+.save-row {
+  border-top: 1px solid #2a3040;
+  margin-top: 25px;
+  padding-top: 22px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+}
+
+.save-row p {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #8993a8;
+  font-size: 10px;
+}
+
+.rules-message,
+.field-note {
+  color: #a99aff;
+  font-size: 11px;
+  margin-top: 18px;
+}
+
+.rules-alert {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 12px;
+  border-radius: 8px;
+  margin-top: 18px;
+  font-size: 11px;
+}
+
+.success-alert {
+  background: #18362e;
+  color: #69d1a3;
+}
+
+.error-alert {
+  background: #3a2529;
+  color: #f09a9a;
+}
+
+.primary-button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+  transform: none;
+}
+
+@media (max-width: 700px) {
+  .selector-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .save-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .save-row .primary-button {
+    justify-content: center;
+  }
+
+  .rules-page {
+    padding: 16px;
+  }
+}

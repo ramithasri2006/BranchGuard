@@ -8,7 +8,6 @@ import {
   Settings,
   Search,
   Bell,
-  Plus,
   ChevronDown,
   ArrowUpRight,
   CheckCircle2,
@@ -17,6 +16,8 @@ import {
   Menu,
   X,
   Code2,
+  Save,
+  RefreshCw,
 } from "lucide-react";
 import "./index.css";
 
@@ -33,6 +34,33 @@ type Repository = {
   protected: boolean | null;
 };
 
+type Branch = {
+  name: string;
+  protected: boolean;
+};
+
+type ProtectionSettings = {
+  required_approving_review_count: number;
+  require_code_owner_reviews: boolean;
+  dismiss_stale_reviews: boolean;
+  require_status_checks: boolean;
+  strict_status_checks: boolean;
+  enforce_admins: boolean;
+  allow_force_pushes: boolean;
+  allow_deletions: boolean;
+};
+
+const defaultSettings: ProtectionSettings = {
+  required_approving_review_count: 1,
+  require_code_owner_reviews: false,
+  dismiss_stale_reviews: true,
+  require_status_checks: false,
+  strict_status_checks: false,
+  enforce_admins: false,
+  allow_force_pushes: false,
+  allow_deletions: false,
+};
+
 function App() {
   const [activePage, setActivePage] = useState("Overview");
   const [search, setSearch] = useState("");
@@ -41,6 +69,19 @@ function App() {
   const [repositories, setRepositories] = useState<Repository[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  const [selectedRepo, setSelectedRepo] = useState("");
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [selectedBranch, setSelectedBranch] = useState("");
+
+  const [settings, setSettings] =
+    useState<ProtectionSettings>(defaultSettings);
+
+  const [rulesLoading, setRulesLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [noticeError, setNoticeError] = useState(false);
+  const [branchError, setBranchError] = useState("");
 
   const navigation = [
     { name: "Overview", icon: LayoutDashboard },
@@ -76,24 +117,18 @@ function App() {
               throw new Error("Unable to fetch branches.");
             }
 
-            const branches = await branchResponse.json();
+            const branchData: Branch[] = await branchResponse.json();
 
-            const defaultBranch = branches.find(
-              (branch: { name: string; protected: boolean }) =>
-                branch.name === repo.default_branch
+            const defaultBranch = branchData.find(
+              (branch) => branch.name === repo.default_branch
             );
 
             return {
               ...repo,
-              protected: defaultBranch
-                ? defaultBranch.protected
-                : null,
+              protected: defaultBranch ? defaultBranch.protected : null,
             };
           } catch {
-            return {
-              ...repo,
-              protected: null,
-            };
+            return { ...repo, protected: null };
           }
         })
       );
@@ -107,6 +142,182 @@ function App() {
       );
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function fetchBranches(fullName: string) {
+    const [owner, repo] = fullName.split("/");
+
+    setRulesLoading(true);
+    setBranchError("");
+    setNotice("");
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches`
+      );
+
+      if (!response.ok) {
+        throw new Error("Unable to load repository branches.");
+      }
+
+      const data: Branch[] = await response.json();
+
+      setBranches(data);
+
+      const defaultBranch =
+        repositories.find((item) => item.full_name === fullName)
+          ?.default_branch;
+
+      const firstBranch =
+        data.find((branch) => branch.name === defaultBranch) || data[0];
+
+      if (firstBranch) {
+        setSelectedBranch(firstBranch.name);
+        await fetchProtection(fullName, firstBranch.name);
+      } else {
+        setSelectedBranch("");
+        setSettings(defaultSettings);
+        setBranchError("No branches were found in this repository.");
+      }
+    } catch (err) {
+      setBranchError(
+        err instanceof Error ? err.message : "Unable to load branches."
+      );
+    } finally {
+      setRulesLoading(false);
+    }
+  }
+
+  async function fetchProtection(fullName: string, branch: string) {
+    const [owner, repo] = fullName.split("/");
+
+    setRulesLoading(true);
+    setNotice("");
+    setBranchError("");
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches/${encodeURIComponent(branch)}/protection`
+      );
+
+      if (!response.ok) {
+        throw new Error("Unable to retrieve protection settings.");
+      }
+
+      const data = await response.json();
+
+      if (!data.protected) {
+        setSettings(defaultSettings);
+        setNotice("This branch currently has no protection rules.");
+        return;
+      }
+
+      const rules = data.rules;
+
+      setSettings({
+        required_approving_review_count:
+          rules.required_pull_request_reviews
+            ?.required_approving_review_count ?? 1,
+
+        require_code_owner_reviews:
+          rules.required_pull_request_reviews
+            ?.require_code_owner_reviews ?? false,
+
+        dismiss_stale_reviews:
+          rules.required_pull_request_reviews
+            ?.dismiss_stale_reviews ?? false,
+
+        require_status_checks: Boolean(rules.required_status_checks),
+
+        strict_status_checks:
+          rules.required_status_checks?.strict ?? false,
+
+        enforce_admins: rules.enforce_admins?.enabled ?? false,
+
+        allow_force_pushes:
+          rules.allow_force_pushes?.enabled ?? false,
+
+        allow_deletions:
+          rules.allow_deletions?.enabled ?? false,
+      });
+
+      setNotice("Protection settings loaded from GitHub.");
+    } catch (err) {
+      setBranchError(
+        err instanceof Error
+          ? err.message
+          : "Unable to load protection settings."
+      );
+    } finally {
+      setRulesLoading(false);
+    }
+  }
+
+  async function handleRepositoryChange(fullName: string) {
+    setSelectedRepo(fullName);
+    setSelectedBranch("");
+    setBranches([]);
+    setSettings(defaultSettings);
+
+    if (fullName) {
+      await fetchBranches(fullName);
+    }
+  }
+
+  async function handleBranchChange(branch: string) {
+    setSelectedBranch(branch);
+
+    if (selectedRepo && branch) {
+      await fetchProtection(selectedRepo, branch);
+    }
+  }
+
+  async function saveProtectionRules() {
+    if (!selectedRepo || !selectedBranch) {
+      setBranchError("Select a repository and branch first.");
+      return;
+    }
+
+    const [owner, repo] = selectedRepo.split("/");
+
+    setSaving(true);
+    setNotice("");
+    setBranchError("");
+
+    try {
+      const response = await fetch(
+        `${API_URL}/api/github/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches/${encodeURIComponent(selectedBranch)}/protection`,
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(settings),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.detail || "Unable to save protection settings."
+        );
+      }
+
+      setNotice("Protection rules saved successfully to GitHub!");
+      setNoticeError(false);
+
+      await fetchRepositories();
+    } catch (err) {
+      setNoticeError(true);
+      setBranchError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong while saving."
+      );
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -132,6 +343,44 @@ function App() {
     checkedCount > 0
       ? Math.round((protectedCount / checkedCount) * 100)
       : 0;
+
+  function updateSetting<K extends keyof ProtectionSettings>(
+    key: K,
+    value: ProtectionSettings[K]
+  ) {
+    setSettings((previous) => ({
+      ...previous,
+      [key]: value,
+    }));
+  }
+
+  function settingToggle(
+    title: string,
+    description: string,
+    key: keyof ProtectionSettings
+  ) {
+    const checked = settings[key] as boolean;
+
+    return (
+      <div className="rule-item" key={key}>
+        <div className="rule-description">
+          <strong>{title}</strong>
+          <p>{description}</p>
+        </div>
+
+        <label className="switch">
+          <input
+            type="checkbox"
+            checked={checked}
+            onChange={(event) =>
+              updateSetting(key, event.target.checked as never)
+            }
+          />
+          <span className="slider" />
+        </label>
+      </div>
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -258,7 +507,7 @@ function App() {
               onClick={fetchRepositories}
               disabled={loading}
             >
-              <Plus size={18} />
+              <RefreshCw size={17} />
               {loading ? "Loading..." : "Refresh repositories"}
             </button>
           </div>
@@ -266,10 +515,7 @@ function App() {
           {error && (
             <section className="content-card">
               <p className="warning-text">{error}</p>
-              <button
-                className="primary-button"
-                onClick={fetchRepositories}
-              >
+              <button className="primary-button" onClick={fetchRepositories}>
                 Try again
               </button>
             </section>
@@ -313,8 +559,10 @@ function App() {
                     <span>Active rules</span>
                     <Lock size={19} />
                   </div>
-                  <h2>—</h2>
-                  <p>Rule details coming next</p>
+                  <h2>
+                    {repositories.some((repo) => repo.protected) ? "Active" : "—"}
+                  </h2>
+                  <p>GitHub protection status</p>
                 </div>
               </section>
 
@@ -335,11 +583,10 @@ function App() {
 
                 <div className="search-box">
                   <Search size={17} />
-
                   <input
                     placeholder="Search repositories..."
                     value={search}
-                    onChange={(e) => setSearch(e.target.value)}
+                    onChange={(event) => setSearch(event.target.value)}
                   />
                 </div>
 
@@ -439,11 +686,7 @@ function App() {
                     </div>
 
                     <div className="progress-track">
-                      <div
-                        style={{
-                          width: `${protectionPercentage}%`,
-                        }}
-                      />
+                      <div style={{ width: `${protectionPercentage}%` }} />
                     </div>
 
                     <p>
@@ -468,12 +711,10 @@ function App() {
                     <div className="quick-icon">
                       <ShieldCheck size={19} />
                     </div>
-
                     <div>
                       <strong>Configure branch rules</strong>
                       <span>Set up branch protection policies</span>
                     </div>
-
                     <ArrowUpRight size={17} />
                   </button>
 
@@ -484,12 +725,10 @@ function App() {
                     <div className="quick-icon">
                       <GitBranch size={19} />
                     </div>
-
                     <div>
                       <strong>Manage repositories</strong>
                       <span>View your repository list</span>
                     </div>
-
                     <ArrowUpRight size={17} />
                   </button>
                 </div>
@@ -497,13 +736,203 @@ function App() {
             </>
           )}
 
+          {activePage === "Branch Rules" && (
+            <section className="content-card rules-page">
+              <div className="section-heading">
+                <div>
+                  <h3>
+                    <ShieldCheck size={19} className="green-icon" /> Branch
+                    protection manager
+                  </h3>
+                  <p>
+                    Configure protection policies for your GitHub branches.
+                  </p>
+                </div>
+
+                <button
+                  className="text-button"
+                  onClick={() =>
+                    selectedRepo &&
+                    selectedBranch &&
+                    fetchProtection(selectedRepo, selectedBranch)
+                  }
+                  disabled={!selectedRepo || !selectedBranch || rulesLoading}
+                >
+                  <RefreshCw size={14} /> Reload rules
+                </button>
+              </div>
+
+              <div className="selector-grid">
+                <div className="selector-field">
+                  <label>REPOSITORY</label>
+                  <select
+                    value={selectedRepo}
+                    onChange={(event) =>
+                      handleRepositoryChange(event.target.value)
+                    }
+                  >
+                    <option value="">Select a repository</option>
+                    {repositories.map((repo) => (
+                      <option key={repo.id} value={repo.full_name}>
+                        {repo.full_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="selector-field">
+                  <label>BRANCH</label>
+                  <select
+                    value={selectedBranch}
+                    onChange={(event) =>
+                      handleBranchChange(event.target.value)
+                    }
+                    disabled={!branches.length}
+                  >
+                    <option value="">Select a branch</option>
+                    {branches.map((branch) => (
+                      <option key={branch.name} value={branch.name}>
+                        {branch.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {rulesLoading && (
+                <p className="rules-message">Loading branch settings...</p>
+              )}
+
+              {branchError && (
+                <div className="rules-alert error-alert">
+                  <AlertTriangle size={17} />
+                  {branchError}
+                </div>
+              )}
+
+              {notice && (
+                <div
+                  className={`rules-alert ${
+                    noticeError ? "error-alert" : "success-alert"
+                  }`}
+                >
+                  <CheckCircle2 size={17} />
+                  {notice}
+                </div>
+              )}
+
+              <div className="rules-section">
+                <h3>Pull request requirements</h3>
+                <p>Control the reviews required before merging changes.</p>
+
+                <div className="rule-item">
+                  <div className="rule-description">
+                    <strong>Required approving reviews</strong>
+                    <p>Number of approvals needed before merging.</p>
+                  </div>
+
+                  <select
+                    className="number-select"
+                    value={settings.required_approving_review_count}
+                    onChange={(event) =>
+                      updateSetting(
+                        "required_approving_review_count",
+                        Number(event.target.value)
+                      )
+                    }
+                  >
+                    {[0, 1, 2, 3, 4, 5, 6].map((number) => (
+                      <option key={number} value={number}>
+                        {number}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {settingToggle(
+                  "Require code owner reviews",
+                  "Require approval from designated code owners.",
+                  "require_code_owner_reviews"
+                )}
+
+                {settingToggle(
+                  "Dismiss stale approvals",
+                  "Dismiss approvals when new commits are pushed.",
+                  "dismiss_stale_reviews"
+                )}
+              </div>
+
+              <div className="rules-section">
+                <h3>Status checks</h3>
+                <p>Require automated checks before changes can merge.</p>
+
+                {settingToggle(
+                  "Require status checks",
+                  "Require selected status checks to pass.",
+                  "require_status_checks"
+                )}
+
+                {settings.require_status_checks &&
+                  settingToggle(
+                    "Require branches to be up to date",
+                    "Require the branch to be updated before merging.",
+                    "strict_status_checks"
+                  )}
+
+                {settings.require_status_checks && (
+                  <p className="field-note">
+                    Note: This version sends an empty list of required check
+                    names. We'll add status-check selection in a later step.
+                  </p>
+                )}
+              </div>
+
+              <div className="rules-section">
+                <h3>Branch restrictions</h3>
+                <p>Control who can change or remove this branch.</p>
+
+                {settingToggle(
+                  "Enforce rules for administrators",
+                  "Apply these protection rules to repository administrators.",
+                  "enforce_admins"
+                )}
+
+                {settingToggle(
+                  "Allow force pushes",
+                  "Permit force pushes to this branch.",
+                  "allow_force_pushes"
+                )}
+
+                {settingToggle(
+                  "Allow branch deletion",
+                  "Permit this protected branch to be deleted.",
+                  "allow_deletions"
+                )}
+              </div>
+
+              <div className="save-row">
+                <p>
+                  <Lock size={14} /> Changes will be applied directly to GitHub.
+                </p>
+
+                <button
+                  className="primary-button"
+                  onClick={saveProtectionRules}
+                  disabled={!selectedRepo || !selectedBranch || saving || rulesLoading}
+                >
+                  <Save size={17} />
+                  {saving ? "Saving..." : "Save changes"}
+                </button>
+              </div>
+            </section>
+          )}
+
           {activePage !== "Overview" &&
-            activePage !== "Repositories" && (
+            activePage !== "Repositories" &&
+            activePage !== "Branch Rules" && (
               <section className="content-card placeholder-page">
                 <div className="placeholder-icon">
-                  {activePage === "Branch Rules" ? (
-                    <ShieldCheck size={30} />
-                  ) : activePage === "Activity" ? (
+                  {activePage === "Activity" ? (
                     <Activity size={30} />
                   ) : (
                     <Settings size={30} />
@@ -513,18 +942,9 @@ function App() {
                 <h3>{activePage}</h3>
 
                 <p>
-                  This section will be connected to the BranchGuard
-                  backend in our next development steps.
+                  This section will be connected to the BranchGuard backend
+                  in our next development steps.
                 </p>
-
-                {activePage === "Branch Rules" && (
-                  <button
-                    className="primary-button"
-                    onClick={() => setActivePage("Repositories")}
-                  >
-                    <Plus size={17} /> Select a repository
-                  </button>
-                )}
               </section>
             )}
 
